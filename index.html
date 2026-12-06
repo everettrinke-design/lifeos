@@ -198,7 +198,7 @@ const OLD_GENERIC={dm1:'Bible passage and prayer',dm2:'Review calendar',dm3:'Ide
 const OLD_PHONE='Phone-down transition (end of work until kids are in bed)';
 function defaultCfg(){
   const r=(p,arr)=>arr.map((t,i)=>({id:p+(i+1),text:t}));
-  return {v:3,adv:defaultAdv(),boys:[],blocks:defaultBlocks(),
+  return {v:3,adv:defaultAdv(),boys:[],proj:[],blocks:defaultBlocks(),q:defaultQ(),
     cats:[{id:'core',name:'Daily routine',color:'core'},{id:'home',name:'Home and property',color:'home'},{id:'family',name:'Family time',color:'family'},
       {id:'kids',name:"Kids' projects and outdoors",color:'kids'},{id:'trips',name:'Trips and adventures',color:'trips'},{id:'work',name:'Work and business',color:'work'}],
     tpl:{
@@ -209,7 +209,7 @@ function defaultCfg(){
 }
 const advSlot=(i,name)=>({id:'a'+i,name:name||'',month:'',date:'',status:name?'idea':'open',notes:'',taskId:null});
 function defaultAdv(){return [advSlot(1,'Weekend fishing trip up north'),advSlot(2,'Family camping weekend'),advSlot(3),advSlot(4),advSlot(5),advSlot(6)];}
-function normalizeCfg(c){const d=defaultCfg();c=c||{};if(!Array.isArray(c.adv)||!c.adv.length)c.adv=defaultAdv();if(!Array.isArray(c.boys))c.boys=[];if(!Array.isArray(c.blocks))c.blocks=defaultBlocks();c.cats=c.cats||d.cats;c.tpl=c.tpl||{};for(const k in d.tpl)if(!c.tpl[k])c.tpl[k]=d.tpl[k];return c;}
+function normalizeCfg(c){const d=defaultCfg();c=c||{};if(!Array.isArray(c.adv)||!c.adv.length)c.adv=defaultAdv();if(!Array.isArray(c.boys))c.boys=[];if(!Array.isArray(c.proj))c.proj=[];if(!Array.isArray(c.blocks))c.blocks=defaultBlocks();if(!c.q||!Array.isArray(c.q.items))c.q=defaultQ();c.q.off=c.q.off||[];c.q.picks=c.q.picks||{};c.q.freq=c.q.freq||'weekly';c.cats=c.cats||d.cats;c.tpl=c.tpl||{};for(const k in d.tpl)if(!c.tpl[k])c.tpl[k]=d.tpl[k];return c;}
 function phoneSeries(start){return {id:'df1',title:'Phone-down transition',details:'End of work until the kids are in bed',minutes:null,cat:'family',block:'family',start,until:null,
   repeat:{freq:'daily',every:1},ended:false,created:new Date().toISOString(),hist:[]};}
 /* v1 -> v2: drop the generic items you asked to remove, turn what is left of the daily list into repeating tasks */
@@ -272,7 +272,7 @@ const detailLine=x=>[x.minutes?x.minutes+' min':null,x.details||null].filter(Boo
 /* state */
 const S={mode:'loading',ref:null,cfg:null,tasks:{},entries:{},series:{},verses:{},vmode:'full',showVerses:false,view:'today',today:todayK(),day:todayK(),
   rev:{kind:'weekly',key:null},cal:{mode:'month',sel:todayK()},fam:{season:'now',who:'*'},tfilter:'all',showClosed:false,loadSlow:false,confirmPlan:null,left:0};
-const VIEWS=['today','calendar','tasks','plans','reviews','adventures','boys'];
+const VIEWS=['today','calendar','tasks','plans','reviews','adventures','boys','questions','projects','project'];
 const pend={t:{},e:{},s:{},v:{}};const gone={v:{}};
 
 /* persistence */
@@ -320,6 +320,7 @@ function newTask(f){
   const t={id:rid('t'),title:f.title.trim(),details:(f.details||'').trim(),minutes:f.minutes||null,notes:f.notes||'',cat:f.cat||null,block:f.block||null,due:f.due||null,
     status:'open',created:new Date().toISOString(),doneAt:null,doneDay:null,hist:[]};
   if(f.plan)t.plan=f.plan;
+  if(f.proj){t.proj=f.proj;t.ord=f.ord||0;}
   hist(t,'create',null,t.due);return t;
 }
 function toggleTask(t){
@@ -836,6 +837,7 @@ function viewToday(){
   }
   el.append(h('div',{'aria-label':'Progress'},h('div',{class:'sub'},done+' of '+total+' done'),h('div',{class:'bar'},h('i',{style:'width:'+(total?Math.round(done/total*100):0)+'%'}))));
   el.append(verseCard(day));
+  el.append(qCard(day));
   if(carried.length)el.append(h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{style:'color:var(--warn)'},'Carried over'),h('span',{class:'sub'},carried.length)),
     h('div',{class:'card'},carried.map(c=>c.t?taskRow(c.t,{carried:true}):occRow(c.s,c.d,{carried:true}))),h('p',{class:'sub',style:'margin:6px 2px 0'},'Unfinished from earlier days. Check off, or open one for more choices.')));
   const used=new Set();
@@ -861,7 +863,7 @@ function viewTasks(){
   el.append(h('div',{class:'seg'},opts.map(o=>h('button',{class:'chip sm'+(S.tfilter===o.v?' on':''),onclick:()=>{S.tfilter=o.v;render();}},o.l))));
   el.append(h('div',{style:'margin:-4px 0 4px;display:flex;gap:16px'},h('button',{class:'link',onclick:openCatEditor},'Edit categories'),h('button',{class:'link',onclick:openBlockEditor},'Edit times of day')));
   const f=t=>S.tfilter==='all'||t.cat===S.tfilter;
-  const open=Object.values(S.tasks).filter(t=>t.status==='open'&&f(t));
+  const open=Object.values(S.tasks).filter(t=>t.status==='open'&&f(t)&&!(t.proj&&!t.due));
   const by=(a,b)=>(a.due||'9')<(b.due||'9')?-1:1;
   const near=addD(S.today,14);
   const groups=[['Overdue',open.filter(t=>t.due&&t.due<S.today).sort(by),true],['Today',open.filter(t=>t.due===S.today),false],
@@ -929,6 +931,8 @@ function viewReviews(){
   const el=h('div');el.append(head('Plan ahead','Look ahead and add what comes next'));
   const advN=(S.cfg.adv||[]).filter(a=>a.status==='planned'||a.status==='done').length;
   el.append(h('button',{class:'banner',onclick:()=>setView('adventures')},h('div',{style:'flex:1'},h('b',{},'Mini adventures'),h('span',{class:'sub'},advN+' of 6 planned or done. Tap to open.')),icon('chevR')));
+  el.append(h('button',{class:'banner',onclick:()=>setView('projects')},h('div',{style:'flex:1'},h('b',{},'Projects'),h('span',{class:'sub'},(S.cfg.proj.filter(x=>x.status==='active').length)+' active. Turn a goal into steps. Tap to open.')),icon('chevR')));
+  el.append(h('button',{class:'banner',onclick:()=>setView('questions')},h('div',{style:'flex:1'},h('b',{},'Dinner questions'),h('span',{class:'sub'},S.cfg.q.items.length+' in your list · '+({daily:'every night',weekly:'every week',off:'paused'}[S.cfg.q.freq])+'. Tap to open.')),icon('chevR')));
   el.append(h('button',{class:'banner',onclick:()=>setView('boys')},h('div',{style:'flex:1'},h('b',{},'Family time'),h('span',{class:'sub'},(S.cfg.boys.length?S.cfg.boys.length+(S.cfg.boys.length===1?' idea':' ideas'):'No ideas yet')+(S.series.sboys&&!S.series.sboys.ended?' · reminder on':' · no reminder yet')+'. Tap to open.')),icon('chevR')));
   el.append(h('div',{class:'seg'},Object.keys(KINDS).map(k=>h('button',{class:'chip sm'+(k===kind?' on':''),onclick:()=>{S.rev={kind:k,key:KINDS[k].cur(S.today)};render();}},KINDS[k].tab))));
   el.append(h('div',{class:'head',style:'margin-bottom:6px'},
@@ -1057,6 +1061,8 @@ const WHOS=[{v:'all',l:'Whole family'},{v:'boys',l:'The boys'},{v:'kid',l:'One-o
 const labOf=(arr,v)=>(arr.find(x=>x.v===v)||arr[0]).l;
 const seasonOf=d=>{const m=parse(d).getMonth();return m===11||m<=1?'winter':m<=4?'spring':m<=7?'summer':'fall';};
 const FAM_PROMPT="Make me a list of family time ideas as plain text, one idea per line. Use three columns separated by the | character: Idea (short and specific) | Season (spring, summer, fall, winter, or any) | Who (family, boys, one-on-one, or date night). No header row, no extra commentary.\n\nAbout us: [describe your family, where you live, what you like to do, your budget, and how many ideas you want]";
+const KIDPROJ_PROMPT="Make me a list of [how many] hands-on projects and outdoor activities to do with my kids [ages] as plain text, one per line. Use these columns separated by the | character: Idea | Season (spring, summer, fall, winter, or any) | Who (boys, family, or one-on-one) | Minutes (a number) | Setting (indoor or outdoor) | Materials (separate items with ;) | Prep steps (separate steps with ;) | Safety notes. Mix quick one-afternoon projects with outdoor learning and practical skills like fishing, camping skills, nature exploration, gardening, simple woodworking, and projects around the property. Keep them practical and age-appropriate. For anything with tools, fire, or water, say in the safety notes that an adult must supervise. No header row and no extra commentary.";
+const hasDetails=i=>!!(i.minutes||i.setting||i.materials||i.prep||i.safety);
 function parseIdeas(text){
   const rows=[],errors=[],seen=new Set(S.cfg.boys.map(b=>b.text.trim().toLowerCase()));let dup=0;
   (text||'').split(/\r?\n/).forEach((raw,i)=>{
@@ -1066,14 +1072,18 @@ function parseIdeas(text){
     const sv=(c[1]||'').toLowerCase(),wv=(c[2]||'').toLowerCase();let season='any',who='all';
     if(sv){if(/spring/.test(sv))season='spring';else if(/summer/.test(sv))season='summer';else if(/fall|autumn/.test(sv))season='fall';else if(/winter/.test(sv))season='winter';else if(!/any|all|year/.test(sv))errors.push('Line '+(i+1)+': season "'+c[1]+'" not recognized, set to any time.');}
     if(wv){if(/boy/.test(wv))who='boys';else if(/date|couple|wife/.test(wv))who='date';else if(/one.?on.?one|each kid|individual|solo/.test(wv))who='kid';else if(!/family|everyone|whole|all|kids|children/.test(wv))errors.push('Line '+(i+1)+': who "'+c[2]+'" not recognized, set to whole family.');}
+    const mins=parseInt(c[3],10),st=(c[4]||'').toLowerCase();
+    const row={id:rid('b'),text:idea,season,who,last:'',minutes:mins>0&&mins<1000?mins:null,setting:/indoor/.test(st)?'indoor':/outdoor/.test(st)?'outdoor':'',
+      materials:(c[5]||'').split(/\s*;\s*/).filter(Boolean).join('; '),prep:(c[6]||'').split(/\s*;\s*/).filter(Boolean).join('\n'),safety:c[7]||'',learned:''};
+    if(c[3]&&!row.minutes)errors.push('Line '+(i+1)+': minutes "'+c[3]+'" not a number, left blank.');
     const key=idea.toLowerCase();if(seen.has(key)){dup++;return;}seen.add(key);
-    rows.push({id:rid('b'),text:idea,season,who,last:''});
+    rows.push(row);
   });
   return {rows,errors,dup};
 }
 function openIdeaImport(){
   let parsed=null;
-  const ta=h('textarea',{id:'fi-text',class:'mono',placeholder:'Go ice fishing | winter | boys\nBuild a birdhouse | spring | boys\nDinner out just us | any | date night'});
+  const ta=h('textarea',{id:'fi-text',class:'mono',placeholder:'Go ice fishing | winter | boys\nBuild a birdhouse | spring | boys | 90 | outdoor | wood; saw; nails | Cut the boards | Adult handles the saw'});
   const file=h('input',{type:'file',id:'fi-file',accept:'.csv,.txt,.tsv,text/plain,text/csv','aria-label':'Choose a file'});
   file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{ta.value=String(r.result||'').slice(0,300000);toast('File loaded. Tap Preview.');};r.readAsText(f);});
   const pta=h('textarea',{class:'mono',readonly:'readonly','aria-label':'Prompt to copy',rows:'6'});pta.value=FAM_PROMPT;
@@ -1081,8 +1091,8 @@ function openIdeaImport(){
   const preview=()=>{
     out.replaceChildren();parsed=parseIdeas(ta.value);const rows=parsed.rows;
     if(!rows.length){out.append(h('p',{class:'err'},parsed.dup?'Everything in that list is already on your list.':"I couldn't find any ideas yet. Put one idea on each line."),...parsed.errors.slice(0,5).map(e=>h('p',{class:'err'},e)));return;}
-    const show=rows.length>8?rows.slice(0,6).concat([null]):rows;
-    out.append(h('p',{style:'margin:0 0 8px'},h('b',{},rows.length+' new '+(rows.length===1?'idea':'ideas')),parsed.dup?', '+parsed.dup+' already on your list (skipped)':'','.'),
+    const show=rows.length>8?rows.slice(0,6).concat([null]):rows;const nd=rows.filter(hasDetails).length;
+    out.append(h('p',{style:'margin:0 0 8px'},h('b',{},rows.length+' new '+(rows.length===1?'idea':'ideas')),nd?' ('+nd+' with project details)':'',parsed.dup?', '+parsed.dup+' already on your list (skipped)':'','.'),
       h('div',{class:'pvwrap'},h('table',{class:'pv'},h('tr',{},h('th',{},'Idea'),h('th',{},'Season'),h('th',{},'Who')),
         show.map(r=>r?h('tr',{},h('td',{},r.text.length>40?r.text.slice(0,40)+'…':r.text),h('td',{},labOf(SEASONS,r.season)),h('td',{},labOf(WHOS,r.who))):h('tr',{},h('td',{colspan:'3',class:'sub'},'… '+(rows.length-6)+' more'))))),
       parsed.errors.length?h('div',{},h('p',{class:'err'},'Heads up:'),...parsed.errors.slice(0,5).map(e=>h('p',{class:'err',style:'margin:2px 0'},e))):null,
@@ -1090,8 +1100,9 @@ function openIdeaImport(){
   };
   const doImport=()=>{if(!parsed||!parsed.rows.length)return;S.cfg.boys.push(...parsed.rows);saveCfg();closeSheet();toast('Imported '+parsed.rows.length+' ideas');render();};
   openSheet(p=>{p.append(h('h3',{},'Import family time ideas'),
-    h('p',{class:'sub',style:'margin:0 0 12px'},'One idea per line: the idea, the season, and who it is for. Use | or a tab between columns. Nothing is saved until you approve the preview. Ideas already on your list are skipped.'),
-    h('div',{class:'field'},h('label',{},'Ask Claude for a list (copy this prompt into a chat, then paste the answer below)'),pta,h('div',{class:'actions',style:'margin-top:8px'},h('button',{class:'btn sm',onclick:()=>copyPrompt(pta,FAM_PROMPT)},'Copy prompt'))),
+    h('p',{class:'sub',style:'margin:0 0 12px'},'One idea per line: the idea, the season, and who it is for. For kids projects you can add minutes, indoor or outdoor, materials, prep steps, and safety notes. Use | or a tab between columns. Nothing is saved until you approve the preview. Ideas already on your list are skipped.'),
+    h('div',{class:'field'},h('label',{},'Ask Claude for a list (copy a prompt into a chat, fill in the brackets, then paste the answer below)'),pta,
+      h('div',{class:'actions',style:'margin-top:8px'},h('button',{class:'btn sm',onclick:()=>{pta.value=FAM_PROMPT;copyPrompt(pta,FAM_PROMPT);}},'Copy ideas prompt'),h('button',{class:'btn sm',onclick:()=>{pta.value=KIDPROJ_PROMPT;copyPrompt(pta,KIDPROJ_PROMPT);}},"Copy kids' projects prompt"))),
     h('div',{class:'field'},h('label',{},'Your ideas'),ta),
     h('div',{class:'field'},h('label',{},'Or choose a file (CSV or text)'),file),
     h('div',{class:'actions',style:'margin-top:0'},h('button',{class:'btn',onclick:preview},'Preview')),out);});
@@ -1100,14 +1111,31 @@ function openFamIdea(id){
   const idx=S.cfg.boys.findIndex(x=>x.id===id);if(idx<0)return;const it=clone(S.cfg.boys[idx]);
   const name=h('input',{id:'b-name',type:'text',value:it.text,autocomplete:'off',enterkeyhint:'done'});
   const df=dateField(null,true);
-  const keep=()=>{if(!name.value.trim()){toast('An idea needs a name.');return null;}it.text=name.value.trim();return it;};
+  const mins=h('input',{id:'b-mins',type:'number',inputmode:'numeric',min:'0',max:'999',value:it.minutes||'','aria-label':'Estimated minutes',placeholder:'Minutes'});
+  const mat=h('textarea',{id:'b-mat',rows:'2',placeholder:'Materials and tools'});mat.value=it.materials||'';
+  const prep=h('textarea',{id:'b-prep',rows:'3',placeholder:'One prep step per line. Each becomes a task the day before.'});prep.value=it.prep||'';
+  const saf=h('textarea',{id:'b-saf',rows:'2',placeholder:'Safety notes, like adult supervision for tools, fire, or water'});saf.value=it.safety||'';
+  const lrn=h('textarea',{id:'b-lrn',rows:'3',placeholder:'What we did and what the kids learned'});lrn.value=it.learned||'';
+  const keep=()=>{if(!name.value.trim()){toast('An idea needs a name.');return null;}
+    it.text=name.value.trim();const m=parseInt(mins.value,10);it.minutes=m>0?m:null;it.materials=mat.value.trim();it.prep=prep.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).join('\n');it.safety=saf.value.trim();it.learned=lrn.value.trim();return it;};
+  const det=h('details',{},h('summary',{style:'cursor:pointer;font-weight:550;padding:6px 0'},'Project details (optional)'),
+    h('div',{class:'field'},h('label',{},'How long it takes (minutes)'),mins),
+    h('div',{class:'field'},h('label',{},'Indoor or outdoor'),chipGroup([{v:'',l:'Either'},{v:'indoor',l:'Indoor'},{v:'outdoor',l:'Outdoor'}],it.setting||'',v=>{it.setting=v;},'sm')),
+    h('div',{class:'field'},h('label',{},'Materials and tools'),mat),h('div',{class:'field'},h('label',{},'Prep steps'),prep),h('div',{class:'field'},h('label',{},'Safety notes'),saf));
+  if(hasDetails(it))det.open=true;
   openSheet(p=>{p.append(h('h3',{},'Idea'),h('div',{class:'field'},name),
     h('div',{class:'field'},h('label',{},'Who is it for'),chipGroup(WHOS,it.who||'all',v=>{it.who=v;},'sm')),
     h('div',{class:'field'},h('label',{},'Best season'),chipGroup(SEASONS,it.season||'any',v=>{it.season=v;},'sm')),
-    h('div',{class:'field'},h('label',{},'Put it on the calendar'),df.el,h('p',{class:'sub',style:'margin:6px 0 0'},'The idea stays on your list so you can use it again.')),
+    det,
+    h('div',{class:'field'},h('label',{},'Put it on the calendar'),df.el,h('p',{class:'sub',style:'margin:6px 0 0'},'The idea stays on your list so you can use it again. Prep steps become tasks the day before.')),
+    h('div',{class:'field'},h('label',{},'Notes after you do it'),lrn),
     h('div',{class:'actions stick'},
       h('button',{class:'btn pri',onclick:()=>{const n=keep();if(!n)return;const d=df.get();if(!d){toast('Pick a date to schedule it.');return;}
-        const t=newTask({title:n.text,details:'Family time',cat:safeCat('family'),due:d});saveTask(t);n.last=d;S.cfg.boys[idx]=n;saveCfg();closeSheet();toast('Added for '+dayShort(d));render();}},'Schedule it'),
+        const cat=safeCat('family'),parts=[];if(n.materials)parts.push('Materials: '+n.materials);if(n.safety)parts.push('Safety: '+n.safety);
+        const t=newTask({title:n.text,details:parts.join('\n')||'Family time',minutes:n.minutes,cat,due:d});saveTask(t);
+        const prepDay=d>S.today?addD(d,-1):d,steps=(n.prep||'').split('\n').filter(Boolean);
+        steps.forEach(x=>saveTask(newTask({title:'Prep: '+x,details:'For '+n.text,cat,due:prepDay})));
+        n.last=d;S.cfg.boys[idx]=n;saveCfg();closeSheet();toast('Added for '+dayShort(d)+(steps.length?' and '+steps.length+' prep '+(steps.length===1?'step':'steps'):''));render();}},'Schedule it'),
       h('button',{class:'btn',onclick:()=>{const n=keep();if(!n)return;S.cfg.boys[idx]=n;saveCfg();closeSheet();render();}},'Save changes'),
       h('button',{class:'btn',onclick:()=>{S.cfg.boys.splice(idx,1);saveCfg();closeSheet();render();}},'Delete'),
       h('button',{class:'btn',onclick:closeSheet},'Cancel')));});
@@ -1140,18 +1168,18 @@ function viewBoys(){
   const shown=B.filter(b=>{
     const se=b.season||'any',wh=b.who||'all';
     const okS=F.season==='all'||se==='any'||se===(F.season==='now'?now:F.season);
-    return okS&&(F.who==='*'||wh===F.who);});
+    return okS&&(F.who==='*'||(F.who==='proj'?hasDetails(b):wh===F.who));});
   const inp=h('input',{id:'b-new',type:'text',placeholder:'Add an idea',autocomplete:'off',enterkeyhint:'done'});
   const add=()=>{const v=inp.value.trim();if(!v){inp.focus();return;}
-    S.cfg.boys.push({id:rid('b'),text:v,season:['spring','summer','fall','winter'].includes(F.season)?F.season:'any',who:F.who==='*'?'all':F.who,last:''});saveCfg();render();setTimeout(()=>{const n=document.getElementById('b-new');n&&n.focus();},30);};
+    S.cfg.boys.push({id:rid('b'),text:v,season:['spring','summer','fall','winter'].includes(F.season)?F.season:'any',who:(F.who==='*'||F.who==='proj')?'all':F.who,last:''});saveCfg();render();setTimeout(()=>{const n=document.getElementById('b-new');n&&n.focus();},30);};
   inp.addEventListener('keydown',e=>{if(e.key==='Enter')add();});
   el.append(h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{},'Ideas'),h('span',{class:'sub'},shown.length===B.length?B.length:shown.length+' of '+B.length)),
     h('div',{class:'lbl'},'Season'),
     h('div',{style:'margin-bottom:8px'},chipGroup([{v:'now',l:'Right now ('+labOf(SEASONS,now)+')'},{v:'spring',l:'Spring'},{v:'summer',l:'Summer'},{v:'fall',l:'Fall'},{v:'winter',l:'Winter'},{v:'all',l:'All'}],F.season,v=>{F.season=v;render();},'sm')),
     h('div',{class:'lbl'},'Who'),
-    h('div',{style:'margin-bottom:10px'},chipGroup([{v:'*',l:'Anyone'}].concat(WHOS),F.who,v=>{F.who=v;render();},'sm')),
+    h('div',{style:'margin-bottom:10px'},chipGroup([{v:'*',l:'Anyone'}].concat(WHOS,[{v:'proj',l:'Projects'}]),F.who,v=>{F.who=v;render();},'sm')),
     h('div',{class:'inline',style:'flex-wrap:nowrap;margin-bottom:8px'},inp,h('button',{class:'btn pri',style:'flex:none',onclick:add},'Add')),
-    shown.length?h('div',{class:'card'},shown.map(b=>{const tags=[];if(b.season&&b.season!=='any')tags.push(h('span',{class:'st'},labOf(SEASONS,b.season)));if(b.who&&b.who!=='all')tags.push(h('span',{class:'st'},labOf(WHOS,b.who)));
+    shown.length?h('div',{class:'card'},shown.map(b=>{const tags=[];if(b.season&&b.season!=='any')tags.push(h('span',{class:'st'},labOf(SEASONS,b.season)));if(b.minutes)tags.push(h('span',{class:'st'},b.minutes+' min'));if(b.setting)tags.push(h('span',{class:'st'},b.setting==='indoor'?'Indoor':'Outdoor'));if(b.who&&b.who!=='all')tags.push(h('span',{class:'st'},labOf(WHOS,b.who)));if(b.learned)tags.push(h('span',{class:'st done'},'Has notes'));
       return h('button',{class:'row',onclick:()=>openFamIdea(b.id),'aria-label':b.text},
         h('div',{class:'rtxt',style:'padding-top:2px'},h('div',{},b.text),b.last?h('div',{class:'dl'},'Last scheduled '+dayShort(b.last)):null,tags.length?h('div',{class:'meta'},tags):null),icon('chevR'));})):
     h('div',{class:'card empty'},B.length?'Nothing matches these filters. Try All.':'Nothing here yet. Add ideas one at a time or import a list.'),
@@ -1159,11 +1187,269 @@ function viewBoys(){
   return el;
 }
 
+/* dinner questions: a rotating pool plus optional dated questions */
+const THEMES=[['gratitude','Gratitude'],['kindness','Kindness'],['courage','Courage'],['friendship','Friendship'],['character','Character'],['family','Family'],['faith','Faith'],['imagination','Imagination'],['memories','Memories'],['growth','Growth'],['fun','Fun and silly']];
+const themeLab=v=>{const t=THEMES.find(x=>x[0]===v);return t?t[1]:'';};
+const QFREQ=[{v:'daily',l:'Every night'},{v:'weekly',l:'Every week'},{v:'off',l:'Paused'}];
+function defaultQ(){
+  const base=[['What did you do today to make someone else smile?','kindness'],['What made you proud of yourself today?','growth'],['What was the best part of your day?','memories'],
+    ['Did anything happen today that was harder than you expected?','growth'],['Who did you notice being kind today?','kindness'],['What is something you are thankful for that you sometimes take for granted?','gratitude'],
+    ['What is something you think about often?','imagination'],['If you could help someone with one thing this week, what would it be?','kindness'],['When did you feel brave today?','courage'],
+    ['What is something new you would like to learn or try?','growth'],['What is one thing you want our family to do together soon?','family'],['What is something someone in our family did recently that you appreciated?','gratitude']];
+  return {freq:'weekly',off:[],picks:{},items:base.map((b,i)=>({id:'q'+(i+1),text:b[0],theme:b[1],date:'',fav:false,skip:false,used:[]}))};
+}
+const qKey=d=>S.cfg.q.freq==='weekly'?mondayOf(d):d;
+const qSame=(a,b)=>qKey(a)===qKey(b);
+const qLast=i=>(i.used||[]).reduce((m,d)=>d>m?d:m,'');
+function qDraw(day,exclude){
+  const Q=S.cfg.q;
+  let pool=Q.items.filter(i=>!i.date&&!i.skip&&!Q.off.includes(i.theme)&&i.id!==exclude);
+  if(!pool.length)pool=Q.items.filter(i=>!i.date&&!i.skip&&i.id!==exclude);
+  if(!pool.length)return null;
+  const cutoff=addD(S.today,-60);let src=pool.filter(i=>!qLast(i)||qLast(i)<cutoff);
+  if(!src.length)src=pool.slice().sort((a,b)=>qLast(a)<qLast(b)?-1:1).slice(0,Math.max(1,Math.ceil(pool.length/3)));
+  const bag=src.flatMap(i=>i.fav?[i,i,i]:[i]);const it=bag[Math.floor(Math.random()*bag.length)];
+  const k=qKey(day);Q.picks[k]=it.id;const keys=Object.keys(Q.picks).sort();while(keys.length>40)delete Q.picks[keys.shift()];
+  saveCfg();return it;
+}
+function qCurrent(day){
+  const Q=S.cfg.q;if(Q.freq==='off')return null;
+  const picked=Q.items.find(i=>i.id===Q.picks[qKey(day)]&&!i.skip);if(picked)return picked;
+  const dated=Q.items.filter(i=>i.date&&!i.skip&&qSame(i.date,day)).sort((a,b)=>a.date<b.date?-1:1)[0];if(dated)return dated;
+  return qDraw(day,null);
+}
+function qSave(it){const Q=S.cfg.q,i=Q.items.findIndex(x=>x.id===it.id);if(i>=0){Q.items[i]=it;saveCfg();}}
+function qCard(day){
+  const Q=S.cfg.q;if(day!==S.today||Q.freq==='off')return null;
+  const it=qCurrent(day);
+  const sec=h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{},Q.freq==='daily'?'Question for tonight':'Question of the week'),h('button',{class:'link',onclick:()=>setView('questions')},'Manage')));
+  if(!it){sec.append(h('div',{class:'card pad'},h('div',{class:'sub'},'No questions to draw from yet.'),h('div',{class:'actions',style:'margin-top:8px'},h('button',{class:'btn sm',onclick:()=>setView('questions')},'Add questions'))));return sec;}
+  const used=(it.used||[]).some(d=>qSame(d,day));
+  sec.append(h('div',{class:'card pad'},
+    h('div',{style:'font-size:18px;line-height:1.35;font-weight:500'},it.text),
+    themeLab(it.theme)||it.date?h('div',{class:'meta',style:'margin-top:6px'},[themeLab(it.theme)?h('span',{class:'st'},themeLab(it.theme)):null,it.date?h('span',{class:'st planned'},'Scheduled'):null]):null,
+    h('div',{class:'actions',style:'margin-top:12px'},
+      h('button',{class:'btn sm'+(used?'':' pri'),onclick:()=>{const n=clone(it);n.used=n.used||[];if(used)n.used=n.used.filter(d=>!qSame(d,day));else n.used.push(day);n.used=n.used.slice(-30);qSave(n);render();}},used?'Used. Undo':'We used it'),
+      h('button',{class:'btn sm',onclick:()=>{if(!qDraw(day,it.id))toast('No other question to draw.');render();}},'New question'),
+      h('button',{class:'btn sm','aria-pressed':it.fav?'true':'false',onclick:()=>{const n=clone(it);n.fav=!n.fav;qSave(n);render();}},it.fav?'Favorite ✓':'Favorite'))));
+  return sec;
+}
+const QPROMPT="Make me a list of [how many, for example 52] family dinner conversation questions as plain text, one question per line. Use three columns separated by the | character: Question | Theme | Date. Theme must be one of: gratitude, kindness, courage, friendship, character, family, faith, imagination, memories, growth, fun. Leave Date blank so the question goes into a rotating pool, or give a date as YYYY-MM-DD to schedule it for that day [if you want a schedule, tell me the start date and whether it is every night or every week]. Make the questions open-ended, warm, and easy for young children to understand [ages of the kids], with a few silly or imaginative ones. Do not ask questions that pressure kids to share private feelings, compare siblings, or make anyone feel judged. No header row and no extra commentary.";
+function parseQuestions(text){
+  const rows=[],errors=[],seen=new Set(S.cfg.q.items.map(i=>i.text.trim().toLowerCase()));let dup=0;
+  (text||'').split(/\r?\n/).forEach((raw,i)=>{
+    if(!raw.trim())return;
+    const d=raw.includes('\t')?'\t':raw.includes('|')?'|':',';const c=splitLine(raw,d).map(x=>(x||'').trim());
+    const q=c[0];if(!q){errors.push('Line '+(i+1)+': no question text, skipped.');return;}
+    let theme='';const tv=(c[1]||'').toLowerCase();
+    if(tv){const t=THEMES.find(x=>tv.startsWith(x[0])||tv===x[1].toLowerCase()||(x[0]==='fun'&&/silly/.test(tv)));if(t)theme=t[0];else errors.push('Line '+(i+1)+': theme "'+c[1]+'" not recognized, left blank.');}
+    let date='';if(c[2]){const dd=parseDateLoose(c[2]);if(dd)date=dd;else{errors.push('Line '+(i+1)+': date "'+c[2]+'" not understood (use YYYY-MM-DD), skipped.');return;}}
+    const key=q.toLowerCase();if(seen.has(key)){dup++;return;}seen.add(key);
+    rows.push({id:rid('q'),text:q,theme,date,fav:false,skip:false,used:[]});
+  });
+  return {rows,errors,dup};
+}
+function openQuestionImport(){
+  let parsed=null;
+  const ta=h('textarea',{id:'qi-text',class:'mono',placeholder:'What was the best part of your day? | gratitude\nWhat would you do with a day off? | fun | 2027-01-10'});
+  const file=h('input',{type:'file',id:'qi-file',accept:'.csv,.txt,.tsv,text/plain,text/csv','aria-label':'Choose a file'});
+  file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{ta.value=String(r.result||'').slice(0,400000);toast('File loaded. Tap Preview.');};r.readAsText(f);});
+  const pta=h('textarea',{class:'mono',readonly:'readonly','aria-label':'Prompt to copy',rows:'6'});pta.value=QPROMPT;
+  const out=h('div',{style:'margin-top:12px'});
+  const preview=()=>{
+    out.replaceChildren();parsed=parseQuestions(ta.value);const rows=parsed.rows;
+    if(!rows.length){out.append(h('p',{class:'err'},parsed.dup?'Everything in that list is already on your list.':"I couldn't find any questions yet. Put one question on each line."),...parsed.errors.slice(0,5).map(e=>h('p',{class:'err'},e)));return;}
+    const dated=rows.filter(r=>r.date).length;const show=rows.length>6?rows.slice(0,5).concat([null]):rows;
+    out.append(h('p',{style:'margin:0 0 8px'},h('b',{},rows.length+' new '+(rows.length===1?'question':'questions')),dated?' ('+dated+' scheduled on a date, '+(rows.length-dated)+' in the pool)':' (all go in the pool)',parsed.dup?', '+parsed.dup+' already on your list (skipped)':'','.'),
+      h('div',{class:'pvwrap'},h('table',{class:'pv'},h('tr',{},h('th',{},'Question'),h('th',{},'Theme'),h('th',{},'Date')),
+        show.map(r=>r?h('tr',{},h('td',{},r.text.length>46?r.text.slice(0,46)+'…':r.text),h('td',{},themeLab(r.theme)||'—'),h('td',{},r.date?dayShort(r.date):'—')):h('tr',{},h('td',{colspan:'3',class:'sub'},'… '+(rows.length-5)+' more'))))),
+      parsed.errors.length?h('div',{},h('p',{class:'err'},'Heads up:'),...parsed.errors.slice(0,5).map(e=>h('p',{class:'err',style:'margin:2px 0'},e))):null,
+      h('div',{class:'actions'},h('button',{class:'btn pri',onclick:doImport},'Import '+rows.length),h('button',{class:'btn',onclick:closeSheet},'Cancel')));
+  };
+  const doImport=()=>{if(!parsed||!parsed.rows.length)return;const Q=S.cfg.q;
+    parsed.rows.forEach(r=>{if(r.date)delete Q.picks[qKey(r.date)];});Q.items.push(...parsed.rows);saveCfg();closeSheet();toast('Imported '+parsed.rows.length+' questions');render();};
+  openSheet(p=>{p.append(h('h3',{},'Import questions'),
+    h('p',{class:'sub',style:'margin:0 0 12px'},'One question per line: the question, a theme, and an optional date (YYYY-MM-DD). Use | or a tab between columns. Questions with a date show on that day or in that week. The rest go in the rotating pool. Nothing is saved until you approve the preview.'),
+    h('div',{class:'field'},h('label',{},'Ask Claude for a list (copy this prompt into a chat, fill in the brackets, then paste the answer below)'),pta,h('div',{class:'actions',style:'margin-top:8px'},h('button',{class:'btn sm',onclick:()=>copyPrompt(pta,QPROMPT)},'Copy prompt'))),
+    h('div',{class:'field'},h('label',{},'Your questions'),ta),
+    h('div',{class:'field'},h('label',{},'Or choose a file (CSV or text)'),file),
+    h('div',{class:'actions',style:'margin-top:0'},h('button',{class:'btn',onclick:preview},'Preview')),out);});
+}
+function openQuestion(id){
+  const Q=S.cfg.q,it=id?clone(Q.items.find(x=>x.id===id)):{id:rid('q'),text:'',theme:'',date:'',fav:false,skip:false,used:[]};
+  if(!it)return;const isNew=!id;
+  const txt=h('textarea',{id:'q-text',rows:'3',placeholder:'Type the question'});txt.value=it.text;
+  const df=dateField(it.date||null,true);
+  const keep=()=>{if(!txt.value.trim()){txt.focus();toast('A question needs some words.');return null;}it.text=txt.value.trim();it.date=df.get()||'';return it;};
+  openSheet(p=>{p.append(h('h3',{},isNew?'Add a question':'Edit question'),h('div',{class:'field'},txt),
+    h('div',{class:'field'},h('label',{},'Theme'),chipGroup([{v:'',l:'None'}].concat(THEMES.map(t=>({v:t[0],l:t[1]}))),it.theme||'',v=>{it.theme=v;},'sm')),
+    h('div',{class:'field'},h('label',{},'Show on a specific day or week (optional)'),df.el),
+    h('div',{class:'field'},h('label',{},'Favorite'),chipGroup([{v:true,l:'Yes'},{v:false,l:'No'}],!!it.fav,v=>{it.fav=v;},'sm')),
+    h('div',{class:'field'},h('label',{},'Never use this question'),chipGroup([{v:true,l:'Yes'},{v:false,l:'No'}],!!it.skip,v=>{it.skip=v;},'sm')),
+    !isNew&&(it.used||[]).length?h('p',{class:'sub',style:'margin:0 0 8px'},'Used '+it.used.length+(it.used.length===1?' time':' times')+', last '+dayShort(qLast(it))+'.'):null,
+    h('div',{class:'actions stick'},h('button',{class:'btn pri',onclick:()=>{const n=keep();if(!n)return;if(n.date)delete Q.picks[qKey(n.date)];if(isNew)Q.items.push(n);else Q.items[Q.items.findIndex(x=>x.id===n.id)]=n;saveCfg();closeSheet();render();}},'Save'),
+      isNew?null:h('button',{class:'btn',onclick:()=>{Q.items.splice(Q.items.findIndex(x=>x.id===it.id),1);Object.keys(Q.picks).forEach(k=>{if(Q.picks[k]===it.id)delete Q.picks[k];});saveCfg();closeSheet();render();}},'Delete'),
+      h('button',{class:'btn',onclick:closeSheet},'Cancel')));});
+}
+function viewQuestions(){
+  const Q=S.cfg.q,F=S.qf=S.qf||{show:'all',text:''};
+  const el=h('div');
+  el.append(h('div',{style:'margin:-6px 0 6px'},h('button',{class:'link',onclick:()=>setView('reviews')},'‹ Plan ahead')));
+  el.append(head('Dinner questions','A rotating pool, plus questions you schedule on a date'));
+  el.append(h('div',{class:'sec',style:'margin-top:6px'},h('div',{class:'sechead'},h('h2',{},'How often')),
+    h('div',{class:'card pad'},chipGroup(QFREQ,Q.freq,v=>{Q.freq=v;saveCfg();render();},'sm'),
+      h('p',{class:'sub',style:'margin:8px 0 0'},Q.freq==='off'?'Paused. The card is hidden on Today.':'One question shows on Today. Tap New question if it does not fit. Passing is always fine.'))));
+  el.append(h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{},'Themes to draw from')),
+    h('div',{class:'chips'},THEMES.map(t=>{const on=!Q.off.includes(t[0]);return h('button',{type:'button',class:'chip sm'+(on?' on':''),'aria-pressed':on?'true':'false',onclick:()=>{Q.off=on?Q.off.concat([t[0]]):Q.off.filter(x=>x!==t[0]);saveCfg();render();}},t[1]);}))));
+  const inp=h('input',{id:'q-new',type:'text',placeholder:'Add a question',autocomplete:'off',enterkeyhint:'done'});
+  const add=()=>{const v=inp.value.trim();if(!v){inp.focus();return;}Q.items.push({id:rid('q'),text:v,theme:'',date:'',fav:false,skip:false,used:[]});saveCfg();render();setTimeout(()=>{const n=document.getElementById('q-new');n&&n.focus();},30);};
+  inp.addEventListener('keydown',e=>{if(e.key==='Enter')add();});
+  const sel=h('select',{'aria-label':'Show'},[['all','All questions'],['fav','Favorites'],['dated','Scheduled on a date'],['skip','Never use']].concat(THEMES.map(t=>['t:'+t[0],t[1]])).map(o=>h('option',{value:o[0],selected:o[0]===F.show},o[1])));
+  sel.addEventListener('change',()=>{F.show=sel.value;render();});
+  const srch=h('input',{type:'search',placeholder:'Search',value:F.text,'aria-label':'Search questions',autocomplete:'off'});
+  srch.addEventListener('input',()=>{F.text=srch.value;clearTimeout(F.t);F.t=setTimeout(()=>{render();const n=document.querySelector('input[type=search]');if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length);}},250);});
+  const q=F.text.trim().toLowerCase();
+  const list=Q.items.filter(i=>(F.show==='all'||(F.show==='fav'&&i.fav)||(F.show==='dated'&&i.date)||(F.show==='skip'&&i.skip)||(F.show==='t:'+i.theme))&&(!q||i.text.toLowerCase().includes(q)));
+  list.sort((a,b)=>(a.date||'9')<(b.date||'9')?-1:(a.date||'9')>(b.date||'9')?1:0);
+  const shown=list.slice(0,80);
+  el.append(h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{},'Questions'),h('span',{class:'sub'},list.length===Q.items.length?Q.items.length:list.length+' of '+Q.items.length)),
+    h('div',{class:'inline',style:'flex-wrap:nowrap;margin-bottom:8px'},inp,h('button',{class:'btn pri',style:'flex:none',onclick:add},'Add')),
+    h('div',{class:'inline',style:'flex-wrap:nowrap;gap:8px;margin-bottom:8px'},sel,srch),
+    shown.length?h('div',{class:'card'},shown.map(i=>{const tags=[];if(i.theme)tags.push(h('span',{class:'st'},themeLab(i.theme)));if(i.date)tags.push(h('span',{class:'st planned'},dayShort(i.date)));if(i.fav)tags.push(h('span',{class:'st'},'Favorite'));if(i.skip)tags.push(h('span',{class:'st done'},'Never use'));
+      return h('button',{class:'row',onclick:()=>openQuestion(i.id),'aria-label':i.text},h('div',{class:'rtxt',style:'padding-top:2px'},h('div',{},i.text),tags.length?h('div',{class:'meta'},tags):null),icon('chevR'));})):
+      h('div',{class:'card empty'},Q.items.length?'No questions match.':'No questions yet. Add one or import a list.'),
+    list.length>shown.length?h('p',{class:'sub',style:'margin:6px 2px 0'},'Showing the first '+shown.length+' of '+list.length+'. Use search or the filter to find others.'):null,
+    h('div',{class:'actions'},h('button',{class:'btn',onclick:openQuestionImport},'Import questions from chat'))));
+  return el;
+}
+
+/* projects: turn a goal into steps. Steps are real tasks tagged with the project. */
+const PSTAT=[{v:'active',l:'Active'},{v:'hold',l:'On hold'},{v:'done',l:'Done'}];
+const projPrompt=()=>"I want to turn a goal into a project plan. My goal: [describe the outcome you want, your timeframe, and any limits like budget, place, or people involved]. Ask me a few clarifying questions first if you need to. Then give the plan as plain text in exactly this format: one line `PROJECT | Project name | What success looks like | Target date (YYYY-MM-DD) | Category (one of: "+S.cfg.cats.map(c=>c.name).join(', ')+", or leave blank)`, then one line per step: `STEP | What exactly to do | Due date (YYYY-MM-DD, or leave blank) | Notes (optional)`. Use 6 to 15 steps in the order I should do them. Only put due dates on steps that really need one. If something depends on facts you cannot know, like local rules or prices, make the step 'find out' instead of guessing. No header row and no extra commentary.";
+const projSteps=id=>Object.values(S.tasks).filter(t=>t.proj===id&&t.status!=='dropped'&&t.status!=='skipped').sort((a,b)=>(a.ord||0)-(b.ord||0)||(a.created<b.created?-1:1));
+const projProg=id=>{const st=projSteps(id);return {total:st.length,done:st.filter(t=>t.status==='done').length,next:st.find(t=>t.status==='open')};};
+function addStep(pr,text,due,details,ord){return saveTask(newTask({title:text,details:details||'',due:due||null,cat:pr.cat||null,proj:pr.id,ord:ord}),'imp');}
+function parseProjects(text){
+  const projects=[],errors=[],seen=new Set(S.cfg.proj.map(x=>x.title.trim().toLowerCase()));let dup=0,cur=null,skip=false;
+  (text||'').split(/\r?\n/).forEach((raw,i)=>{
+    if(!raw.trim())return;
+    const d=raw.includes('|')?'|':raw.includes('\t')?'\t':',';const c=splitLine(raw,d).map(x=>(x||'').trim());const kind=(c[0]||'').toUpperCase();
+    if(kind==='PROJECT'){
+      if(!c[1]){errors.push('Line '+(i+1)+': project has no name, skipped.');cur=null;skip=true;return;}
+      if(seen.has(c[1].toLowerCase())){dup++;cur=null;skip=true;return;}seen.add(c[1].toLowerCase());skip=false;
+      let target='';if(c[3]){const dd=parseDateLoose(c[3]);if(dd)target=dd;else errors.push('Line '+(i+1)+': target date "'+c[3]+'" not understood, left blank.');}
+      let cat=null;if(c[4]){const lc=c[4].toLowerCase(),m=S.cfg.cats.find(x=>x.name.toLowerCase()===lc)||S.cfg.cats.find(x=>x.name.toLowerCase().startsWith(lc)||lc.startsWith(x.name.toLowerCase()));if(m)cat=m.id;else errors.push('Line '+(i+1)+': category "'+c[4]+'" not found, left blank.');}
+      cur={id:rid('p'),title:c[1],outcome:c[2]||'',target,status:'active',cat,notes:'',created:new Date().toISOString(),steps:[]};projects.push(cur);
+    }else if(kind==='STEP'||kind==='TASK'||kind==='MILESTONE'){
+      if(skip)return;
+      if(!cur){errors.push('Line '+(i+1)+': step comes before any PROJECT line, skipped.');return;}
+      if(!c[1]){errors.push('Line '+(i+1)+': step has no text, skipped.');return;}
+      let due='';if(c[2]){const dd=parseDateLoose(c[2]);if(dd)due=dd;else errors.push('Line '+(i+1)+': due date "'+c[2]+'" not understood, left blank.');}
+      cur.steps.push({text:c[1],due,details:c[3]||''});
+    }else errors.push('Line '+(i+1)+': starts with "'+(c[0]||'').slice(0,20)+'". Lines must begin with PROJECT or STEP, skipped.');
+  });
+  return {projects,errors,dup};
+}
+function openProjectImport(){
+  let parsed=null;
+  const ta=h('textarea',{id:'pi-text',class:'mono',placeholder:'PROJECT | Learn to smoke fish | Smoke a batch my family eats | 2027-06-01 | Home\nSTEP | Research how it works | 2027-02-15\nSTEP | Pick the equipment'});
+  const file=h('input',{type:'file',id:'pi-file',accept:'.csv,.txt,.tsv,text/plain,text/csv','aria-label':'Choose a file'});
+  file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{ta.value=String(r.result||'').slice(0,300000);toast('File loaded. Tap Preview.');};r.readAsText(f);});
+  const pta=h('textarea',{class:'mono',readonly:'readonly','aria-label':'Prompt to copy',rows:'6'});pta.value=projPrompt();
+  const out=h('div',{style:'margin-top:12px'});
+  const preview=()=>{
+    out.replaceChildren();parsed=parseProjects(ta.value);const ps=parsed.projects;
+    if(!ps.length){out.append(h('p',{class:'err'},parsed.dup?'That project is already on your list.':"I couldn't find a project yet. A project starts with a line that begins with PROJECT."),...parsed.errors.slice(0,5).map(e=>h('p',{class:'err'},e)));return;}
+    const ns=ps.reduce((n,x)=>n+x.steps.length,0),nd=ps.reduce((n,x)=>n+x.steps.filter(y=>y.due).length,0);
+    out.append(h('p',{style:'margin:0 0 8px'},h('b',{},ps.length+(ps.length===1?' project':' projects')+', '+ns+(ns===1?' step':' steps')),nd?' ('+nd+' with due dates, which will show on your calendar)':'',parsed.dup?', '+parsed.dup+' already on your list (skipped)':'','.'),
+      h('div',{class:'pvwrap'},h('table',{class:'pv'},h('tr',{},h('th',{},'Project'),h('th',{},'Steps'),h('th',{},'Target')),
+        ps.map(x=>h('tr',{},h('td',{},x.title.length>36?x.title.slice(0,36)+'…':x.title),h('td',{},String(x.steps.length)),h('td',{},x.target?dayShort(x.target):'—'))))),
+      parsed.errors.length?h('div',{},h('p',{class:'err'},'Heads up:'),...parsed.errors.slice(0,5).map(e=>h('p',{class:'err',style:'margin:2px 0'},e))):null,
+      h('div',{class:'actions'},h('button',{class:'btn pri',onclick:doImport},'Import '+ps.length),h('button',{class:'btn',onclick:closeSheet},'Cancel')));
+  };
+  const doImport=()=>{if(!parsed||!parsed.projects.length)return;let ord=0;
+    parsed.projects.forEach(x=>{const steps=x.steps;delete x.steps;S.cfg.proj.push(x);steps.forEach(st=>addStep(x,st.text,st.due,st.details,++ord));});
+    saveCfg();const n=parsed.projects.length;closeSheet();toast('Imported '+n+(n===1?' project':' projects'));render();};
+  openSheet(p=>{p.append(h('h3',{},'Import a project'),
+    h('p',{class:'sub',style:'margin:0 0 12px'},'A PROJECT line, then STEP lines. Use | between columns. Steps with a due date show on your calendar and Today. Steps without one stay on the project page until you give them a date. Nothing is saved until you approve the preview.'),
+    h('div',{class:'field'},h('label',{},'Ask Claude to build the plan (copy this prompt into a chat, fill in the brackets, answer its questions, then paste the plan below)'),pta,h('div',{class:'actions',style:'margin-top:8px'},h('button',{class:'btn sm',onclick:()=>copyPrompt(pta,projPrompt())},'Copy prompt'))),
+    h('div',{class:'field'},h('label',{},'Your plan'),ta),
+    h('div',{class:'field'},h('label',{},'Or choose a file (CSV or text)'),file),
+    h('div',{class:'actions',style:'margin-top:0'},h('button',{class:'btn',onclick:preview},'Preview')),out);});
+}
+function openProject(id){
+  const isNew=!id,pr=isNew?{id:rid('p'),title:'',outcome:'',target:'',status:'active',cat:null,notes:'',created:new Date().toISOString()}:clone(S.cfg.proj.find(x=>x.id===id));
+  if(!pr)return;
+  const title=h('input',{id:'p-title',type:'text',value:pr.title,placeholder:'For example: Secure hunting land access',autocomplete:'off'});
+  const outc=h('textarea',{id:'p-out',rows:'2',placeholder:'What does success look like?'});outc.value=pr.outcome||'';
+  const df=dateField(pr.target||null,true);
+  const notes=h('textarea',{id:'p-notes',rows:'4',placeholder:'People and contacts, budget, links, and anything you learn'});notes.value=pr.notes||'';
+  const del=h('div');
+  openSheet(p=>{p.append(h('h3',{},isNew?'New project':'Edit project'),
+    h('div',{class:'field'},h('label',{},'Project'),title),h('div',{class:'field'},h('label',{},'Outcome'),outc),
+    h('div',{class:'field'},h('label',{},'Target date (optional)'),df.el),
+    h('div',{class:'field'},h('label',{},'Status'),chipGroup(PSTAT,pr.status,v=>{pr.status=v;},'sm')),
+    h('div',{class:'field'},h('label',{},'Category'),chipGroup([{v:null,l:'None'}].concat(S.cfg.cats.map(c=>({v:c.id,l:c.name}))),pr.cat||null,v=>{pr.cat=v;},'sm')),
+    h('div',{class:'field'},h('label',{},'Notes'),notes),del,
+    h('div',{class:'actions stick'},h('button',{class:'btn pri',onclick:()=>{
+      if(!title.value.trim()){title.focus();toast('Give the project a name first.');return;}
+      pr.title=title.value.trim();pr.outcome=outc.value.trim();pr.target=df.get()||'';pr.notes=notes.value;
+      if(isNew)S.cfg.proj.push(pr);else S.cfg.proj[S.cfg.proj.findIndex(x=>x.id===pr.id)]=pr;
+      saveCfg();closeSheet();if(isNew){S.projId=pr.id;setView('project');}else render();}},'Save'),
+      isNew?null:h('button',{class:'btn',onclick:()=>{
+        del.replaceChildren(h('p',{class:'err',style:'margin:8px 0'},'Delete this project? Its unfinished steps are dropped. Finished steps stay in your history.'),
+          h('div',{class:'actions'},h('button',{class:'btn pri',onclick:()=>{projSteps(pr.id).filter(t=>t.status==='open').forEach(t=>{const n=clone(t);hist(n,'drop',n.due,null);n.status='dropped';saveTask(n,'imp');});
+            S.cfg.proj=S.cfg.proj.filter(x=>x.id!==pr.id);saveCfg();closeSheet();toast('Project deleted');setView('projects');}},'Yes, delete it'),h('button',{class:'btn',onclick:()=>del.replaceChildren()},'Keep it')));}},'Delete'),
+      h('button',{class:'btn',onclick:closeSheet},'Cancel')));
+    setTimeout(()=>{if(isNew)title.focus();},50);});
+}
+function viewProjects(){
+  const P=S.cfg.proj,F=S.pf=S.pf||'active';
+  const el=h('div');
+  el.append(h('div',{style:'margin:-6px 0 6px'},h('button',{class:'link',onclick:()=>setView('reviews')},'‹ Plan ahead')));
+  el.append(head('Projects','Turn a goal into steps you can finish'));
+  el.append(h('div',{style:'margin:0 0 10px'},chipGroup([{v:'active',l:'Active'},{v:'hold',l:'On hold'},{v:'done',l:'Done'},{v:'all',l:'All'}],F,v=>{S.pf=v;render();},'sm')));
+  const list=P.filter(x=>F==='all'||x.status===F);
+  el.append(list.length?h('div',{class:'card'},list.map(x=>{const g=projProg(x.id);
+    return h('button',{class:'row',onclick:()=>{S.projId=x.id;setView('project');},'aria-label':x.title+', '+g.done+' of '+g.total+' steps done'},
+      h('div',{class:'rtxt',style:'padding-top:2px;min-width:0'},h('div',{style:'font-weight:550'},x.title),
+        h('div',{class:'dl'},(g.total?g.done+' of '+g.total+' steps done':'No steps yet')+(x.target?' · target '+dayShort(x.target)+', '+x.target.slice(0,4):'')),
+        g.total?h('div',{class:'bar'},h('i',{style:'width:'+Math.round(g.done/g.total*100)+'%'})):null,
+        g.next?h('div',{class:'dl'},'Next: '+g.next.title):null),
+      x.status!=='active'?h('span',{class:'st '+(x.status==='done'?'done':'')},labOf(PSTAT,x.status)):null,icon('chevR'));}))
+    :h('div',{class:'card empty'},P.length?'Nothing here.':'No projects yet. Add one, or import a plan you built in a chat.'));
+  el.append(h('div',{class:'actions'},h('button',{class:'btn pri',onclick:()=>openProject(null)},'New project'),h('button',{class:'btn',onclick:openProjectImport},'Import a project from chat')));
+  return el;
+}
+function viewProject(){
+  const pr=S.cfg.proj.find(x=>x.id===S.projId);
+  if(!pr){S.view='projects';return viewProjects();}
+  const g=projProg(pr.id),steps=projSteps(pr.id);
+  const el=h('div');
+  el.append(h('div',{style:'margin:-6px 0 6px'},h('button',{class:'link',onclick:()=>setView('projects')},'‹ Projects')));
+  el.append(head(pr.title,pr.outcome||null,h('button',{class:'btn sm',onclick:()=>openProject(pr.id)},'Edit')));
+  el.append(h('div',{class:'card pad'},
+    h('div',{style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'},h('span',{class:'st'+(pr.status==='active'?' planned':pr.status==='done'?' done':'')},labOf(PSTAT,pr.status)),
+      pr.target?h('span',{class:'sub'},'Target '+dayShort(pr.target)+', '+pr.target.slice(0,4)):null),
+    h('div',{class:'sub',style:'margin-top:8px'},g.total?g.done+' of '+g.total+' steps done':'No steps yet'),
+    g.total?h('div',{class:'bar'},h('i',{style:'width:'+Math.round(g.done/g.total*100)+'%'})):null,
+    g.next?h('div',{style:'margin-top:6px'},h('span',{class:'sub'},'Next step: '),g.next.title):(g.total?h('div',{style:'margin-top:6px'},'All steps are done.'):null)));
+  const inp=h('input',{id:'s-new',type:'text',placeholder:'Add a step',autocomplete:'off',enterkeyhint:'done'});
+  const add=()=>{const v=inp.value.trim();if(!v){inp.focus();return;}const mx=steps.reduce((m,t)=>Math.max(m,t.ord||0),0);addStep(pr,v,null,'',mx+1);render();setTimeout(()=>{const n=document.getElementById('s-new');n&&n.focus();},30);};
+  inp.addEventListener('keydown',e=>{if(e.key==='Enter')add();});
+  el.append(h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{},'Steps'),h('span',{class:'sub'},'Tap a step to set a date')),
+    steps.length?h('div',{class:'card'},steps.map(t=>taskRow(t,{due:true}))):h('div',{class:'card empty'},'No steps yet. Add the first one below.'),
+    h('div',{class:'inline',style:'flex-wrap:nowrap;margin-top:8px'},inp,h('button',{class:'btn pri',style:'flex:none',onclick:add},'Add')),
+    h('p',{class:'sub',style:'margin:6px 2px 0'},'Steps with a date show on your calendar and Today. Steps without one stay here.')));
+  if(pr.notes)el.append(h('div',{class:'sec'},h('div',{class:'sechead'},h('h2',{},'Notes')),h('div',{class:'card pad',style:'white-space:pre-wrap'},pr.notes)));
+  return el;
+}
+
 /* shell */
 function render(){
   const y=window.scrollY;const main=$('#main');
   if(!S.cfg){main.replaceChildren(h('div',{class:'skeleton'},S.loadSlow?"Can't reach your saved lists yet. Check your connection. They will appear when it's back.":'Loading your lists…'));renderNav();return;}
-  const v={today:viewToday,calendar:viewCalendar,tasks:viewTasks,plans:viewPlans,reviews:viewReviews,adventures:viewAdventures,boys:viewBoys}[S.view]||viewToday;
+  const v={today:viewToday,calendar:viewCalendar,tasks:viewTasks,plans:viewPlans,reviews:viewReviews,adventures:viewAdventures,boys:viewBoys,questions:viewQuestions,projects:viewProjects,project:viewProject}[S.view]||viewToday;
   const el=v();
   
   if(S.mode==='local'&&Object.keys(S.tasks).length+Object.keys(S.series).length>0){
@@ -1173,12 +1459,12 @@ function render(){
   }
   if(S.saveFail)el.prepend(h('div',{class:'note'},"This device couldn't save your latest changes. Export your data now."));
   main.replaceChildren(el);renderNav();
-  $('#fab').hidden=S.view==='calendar'||S.view==='plans'||S.view==='adventures'||S.view==='boys';
+  $('#fab').hidden=S.view==='calendar'||S.view==='plans'||S.view==='adventures'||S.view==='boys'||S.view==='questions'||S.view==='projects'||S.view==='project';
   window.scrollTo(0,y);
 }
 function renderNav(){
   const items=[['today','Today','today'],['calendar','Calendar','cal'],['tasks','Tasks','list'],['plans','Plans','book'],['reviews','Plan ahead','review']];
-  $('#nav').replaceChildren(...items.map(i=>h('button',{class:(S.view===i[0]||(i[0]==='reviews'&&(S.view==='adventures'||S.view==='boys'))?'on':''),'aria-current':S.view===i[0]?'page':null,onclick:()=>setView(i[0])},
+  $('#nav').replaceChildren(...items.map(i=>h('button',{class:(S.view===i[0]||(i[0]==='reviews'&&(S.view==='adventures'||S.view==='boys'||S.view==='questions'||S.view==='projects'||S.view==='project'))?'on':''),'aria-current':S.view===i[0]?'page':null,onclick:()=>setView(i[0])},
     icon(i[2]),i[1])));
 }
 function setView(v){S.view=v;if(location.hash!=='#'+v)location.hash=v;render();window.scrollTo(0,0);}
